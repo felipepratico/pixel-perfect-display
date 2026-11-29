@@ -812,3 +812,24 @@ export function calcularValoresBaixaTitulo({
   };
 }
 
+
+/** E-mails informados pela Efí, por cliente (CNPJ exato primeiro, depois principal via vínculo). */
+export function emailsDoArquivoPorCliente(
+  itens: ItemExtratoProcessado[],
+  clientes: Array<ClienteRef & { email?: string | null }>,
+  aliasesCnpj: Array<{ cliente_id?: string | null; cnpj: string }> = [],
+): Array<{ clienteId: string; email: string }> {
+  const porCliente = new Map<string, string>();
+  for (const item of itens) {
+    const raw = item.raw as ItemRelatorioCobrancaEfi;
+    const email = String(raw?.customer?.email ?? "").trim().toLowerCase();
+    const doc = item.documento;
+    if (!email || !email.includes("@") || !doc) continue;
+    const exato = clientes.find((c) => (c.cnpj ?? "").replace(/\D/g, "") === doc);
+    const id = exato?.id ?? resolverClientePrincipalPorCnpj(doc, aliasesCnpj, clientes);
+    if (!id) continue;
+    const atual = (clientes.find((c) => c.id === id)?.email ?? "").trim().toLowerCase();
+    if (atual !== email) porCliente.set(id, email);
+  }
+  return [...porCliente].map(([clienteId, email]) => ({ clienteId, email }));
+}

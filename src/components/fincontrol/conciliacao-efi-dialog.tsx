@@ -43,6 +43,8 @@ import {
   calcularValoresBaixaTitulo,
   conciliarItensExtrato,
   lerArquivoEfi,
+  emailsDoArquivoPorCliente,
+  resolverClientePrincipalPorCnpj,
   ROTULO_STATUS_EFI,
   salvarAliasBancario,
   type ClienteAliasBancario,
@@ -51,6 +53,8 @@ import {
 import type { ConfiguracoesFinanceiras } from "@/lib/configuracoes-financeiras";
 import { formatCurrency, parseNumber, type ClienteRef, type Titulo } from "@/lib/fincontrol";
 import { useTituloMutations } from "@/lib/use-titulos";
+import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
 
 export function ConciliacaoEfiDialog({
   open,
@@ -75,7 +79,80 @@ export function ConciliacaoEfiDialog({
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
 }) {
-  const { patchMany } = useTituloMutations();
+  const { patchMany, saveTitulo } = useTituloMutations();
+  const queryClient = useQueryClient();
+  const [lancando, setLancando] = useState<string | null>(null);
+
+  async function atualizarEmails(itens: Parameters<typeof emailsDoArquivoPorCliente>[0]) {
+    const lista = emailsDoArquivoPorCliente(itens, clientesCadastrados, aliasesCnpj ?? []);
+    let ok = 0;
+    for (const { clienteId, email } of lista) {
+      const { error } = await supabase.from("clientes").update({ email }).eq("id", clienteId);
+      if (!error) ok++;
+    }
+    if (ok > 0) {
+      toast.success(`E-mail atualizado no cadastro de ${ok} cliente(s).`);
+      queryClient.invalidateQueries({ queryKey: ["clientes"] });
+    }
+  }
+
+  function clienteDoItem(doc: string | null) {
+    if (!doc) return null;
+    const exato = clientesCadastrados.find((c) => (c.cnpj ?? "").replace(/\D/g, "") === doc);
+    const id = exato?.id ?? resolverClientePrincipalPorCnpj(doc, aliasesCnpj ?? [], clientesCadastrados);
+    return (clientesCadastrados.find((c) => c.id === id) ?? null) as
+      | (ClienteRef & { telefone?: string; nome_contato?: string | null; valor_pratico?: number; vencimento?: number })
+      | null;
+  }
+
+  // Cria o lançamento do mês (que ainda não existe) já baixado como PAGO
+  async function lancarComoPago(m: MatchConciliacao) {
+    const cli = clienteDoItem(m.extrato.documento);
+    if (!cli) return;
+    setLancando(m.extrato.id);
+    try {
+      const venc = m.extrato.vencimentoOriginal; // DD/MM/AAAA
+      const base: Titulo = {
+        id: "",
+        cliente_id: cli.id,
+        cliente: cli.razao_social,
+        cnpj: cli.cnpj ?? "",
+        telefone: cli.telefone ?? "",
+        nome_contato: cli.nome_contato ?? null,
+        mensal_site: m.extrato.valorOriginal ?? m.extrato.valor,
+        mensal_real: Number(cli.valor_pratico) || 0,
+        custo_boleto: configFinanceira?.custo_boleto_padrao ?? 3.45,
+        francisco_pct: configFinanceira?.percentual_repasse_francisco ?? 5,
+        vencimento: venc ? Number(venc.slice(0, 2)) : Number(cli.vencimento) || 5,
+        mes_ano: m.extrato.mesVencimento ?? m.extrato.dataOriginal.slice(3, 10),
+        tipo_cobranca: "RECORRENTE",
+        status_assinatura: "ATIVO",
+        situacao: "ABERTO",
+        deleted_at: null,
+        pago_em: null,
+        forma_pagamento: null,
+        dias_atraso: null,
+        efi_status: "",
+        efi_link_pagamento: "",
+        efi_linha_digitavel: "",
+      };
+      const valores = calcularValoresBaixaTitulo({
+        titulo: base,
+        valorPago: m.extrato.valor,
+        dataPagamentoIso: m.extrato.dataIso,
+        config: configFinanceira,
+      });
+      const { id: _id, deleted_at: _d, efi_status: _e1, efi_link_pagamento: _e2, efi_linha_digitavel: _e3, ...input } = base;
+      await saveTitulo.mutateAsync({ values: { ...input, ...valores, situacao: "PAGO" } as any });
+      setMatches((prev) => prev.filter((x) => x.extrato.id !== m.extrato.id));
+      toast.success(`Lançado e baixado: ${cli.razao_social} (${base.mes_ano}).`);
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível lançar.");
+    } finally {
+      setLancando(null);
+    }
+  }
 
   const [matches, setMatches] = useState<MatchConciliacao[]>([]);
   const [activeTab, setActiveTab] = useState<"encontrados" | "ja-baixados" | "nao-encontrados">("encontrados");
@@ -112,6 +189,7 @@ export function ConciliacaoEfiDialog({
       titulosPagos,
     });
     setMatches(resultado);
+    void atualizarEmails(leitura.itens);
 
     const encontradosCount = resultado.filter((m) => m.titulo !== null).length;
     const jaBaixadosCount = resultado.filter((m) => m.titulo === null && m.tituloJaPago).length;
@@ -752,6 +830,26 @@ export function ConciliacaoEfiDialog({
                             </span>
                           </div>
                         </div>
+
+                        {(() => {
+                          const cli = clienteDoItem(m.extrato.documento);
+                          if (!cli) return null;
+                          return (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                              <span className="text-xs text-emerald-900">
+                                Cliente encontrado: <strong>{cli.razao_social}</strong> — sem lançamento de{" "}
+                                {m.extrato.mesVencimento ?? "mês"} no sistema.
+                              </span>
+                              <Button
+                                size="sm"
+                                disabled={lancando === m.extrato.id}
+                                onClick={() => lancarComoPago(m)}
+                              >
+                                {lancando === m.extrato.id ? "Lançando..." : "Lançar como pago"}
+                              </Button>
+                            </div>
+                          );
+                        })()}
 
                         {/* Combobox de Lançamentos em Aberto com destaque de mesmo valor */}
                         <div className="space-y-1.5">
