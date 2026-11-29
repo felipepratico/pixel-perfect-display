@@ -14,11 +14,22 @@ import {
   Search,
   Sparkles,
   UploadCloud,
+  UserCheck,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,10 +55,12 @@ import {
   conciliarItensExtrato,
   lerArquivoEfi,
   emailsDoArquivoPorCliente,
+  normalizarNomeParaComparacao,
   resolverClientePrincipalPorCnpj,
   ROTULO_STATUS_EFI,
   salvarAliasBancario,
   type ClienteAliasBancario,
+  type ItemExtratoProcessado,
   type MatchConciliacao,
 } from "@/lib/conciliacao-efi";
 import type { ConfiguracoesFinanceiras } from "@/lib/configuracoes-financeiras";
@@ -79,9 +92,14 @@ export function ConciliacaoEfiDialog({
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
 }) {
-  const { patchMany, saveTitulo } = useTituloMutations();
+  const { patchMany, saveTitulo, insertMany } = useTituloMutations();
   const queryClient = useQueryClient();
   const [lancando, setLancando] = useState<string | null>(null);
+  const [subFiltroNaoEncontrados, setSubFiltroNaoEncontrados] = useState<
+    "todos" | "identificados" | "nao-cadastrados"
+  >("todos");
+  const [confirmarLancarTodosOpen, setConfirmarLancarTodosOpen] = useState(false);
+  const [lancandoTodos, setLancandoTodos] = useState(false);
 
   async function atualizarEmails(itens: Parameters<typeof emailsDoArquivoPorCliente>[0]) {
     const lista = emailsDoArquivoPorCliente(itens, clientesCadastrados, aliasesCnpj ?? []);
@@ -96,55 +114,113 @@ export function ConciliacaoEfiDialog({
     }
   }
 
-  function clienteDoItem(doc: string | null) {
+  type ClienteMatchInfo = ClienteRef & {
+    telefone?: string;
+    nome_contato?: string | null;
+    valor_pratico?: number;
+    valor_base?: number;
+    vencimento?: number;
+  };
+
+  function clienteDoItem(doc: string | null): ClienteMatchInfo | null {
     if (!doc) return null;
     const exato = clientesCadastrados.find((c) => (c.cnpj ?? "").replace(/\D/g, "") === doc);
     const id = exato?.id ?? resolverClientePrincipalPorCnpj(doc, aliasesCnpj ?? [], clientesCadastrados);
-    return (clientesCadastrados.find((c) => c.id === id) ?? null) as
-      | (ClienteRef & { telefone?: string; nome_contato?: string | null; valor_pratico?: number; vencimento?: number })
-      | null;
+    return (clientesCadastrados.find((c) => c.id === id) ?? null) as ClienteMatchInfo | null;
+  }
+
+  function clienteDoMatch(m: MatchConciliacao): ClienteMatchInfo | null {
+    const porDoc = clienteDoItem(m.extrato.documento);
+    if (porDoc) return porDoc;
+
+    const nomeNorm = normalizarNomeParaComparacao(m.extrato.nomePagador);
+    if (!nomeNorm) return null;
+
+    const alias = aliasesBancarios.find(
+      (a) => a.cliente_id && normalizarNomeParaComparacao(a.nome_extrato) === nomeNorm,
+    );
+    if (alias?.cliente_id) {
+      const porAlias = clientesCadastrados.find((c) => c.id === alias.cliente_id);
+      if (porAlias) return porAlias as ClienteMatchInfo;
+    }
+
+    const porNome = clientesCadastrados.find(
+      (c) => normalizarNomeParaComparacao(c.razao_social) === nomeNorm,
+    );
+    return (porNome as ClienteMatchInfo) ?? null;
+  }
+
+  function montarPayloadTituloPago(m: MatchConciliacao, cli: ClienteMatchInfo) {
+    const venc = m.extrato.vencimentoOriginal; // DD/MM/AAAA
+    const nominal =
+      m.extrato.valorOriginal ??
+      (parseNumber(cli.valor_base) > 0 ? parseNumber(cli.valor_base) : m.extrato.valor);
+    const base: Titulo = {
+      id: "",
+      cliente_id: cli.id,
+      cliente: cli.razao_social,
+      cnpj: cli.cnpj ?? "",
+      telefone: cli.telefone ?? "",
+      nome_contato: cli.nome_contato ?? null,
+      mensal_site: nominal,
+      mensal_real: Number(cli.valor_pratico) || 0,
+      custo_boleto: m.extrato.taxaEfi ?? configFinanceira?.custo_boleto_padrao ?? 3.45,
+      francisco_pct: configFinanceira?.percentual_repasse_francisco ?? 5,
+      vencimento: venc ? Number(venc.slice(0, 2)) : Number(cli.vencimento) || 5,
+      mes_ano: m.extrato.mesVencimento ?? m.extrato.dataOriginal.slice(3, 10),
+      tipo_cobranca: "RECORRENTE",
+      status_assinatura: "ATIVO",
+      situacao: "ABERTO",
+      deleted_at: null,
+      pago_em: null,
+      forma_pagamento: null,
+      dias_atraso: null,
+      efi_status: "",
+      efi_link_pagamento: "",
+      efi_linha_digitavel: "",
+    };
+    const valores = calcularValoresBaixaTitulo({
+      titulo: base,
+      valorPago: m.extrato.valor,
+      dataPagamentoIso: m.extrato.dataIso,
+      config: configFinanceira,
+    });
+    const {
+      id: _id,
+      deleted_at: _d,
+      efi_status: _e1,
+      efi_link_pagamento: _e2,
+      efi_linha_digitavel: _e3,
+      ...input
+    } = base;
+    return { base, payload: { ...input, ...valores, situacao: "PAGO" } };
   }
 
   // Cria o lançamento do mês (que ainda não existe) já baixado como PAGO
   async function lancarComoPago(m: MatchConciliacao) {
-    const cli = clienteDoItem(m.extrato.documento);
+    const cli = clienteDoMatch(m);
     if (!cli) return;
     setLancando(m.extrato.id);
     try {
-      const venc = m.extrato.vencimentoOriginal; // DD/MM/AAAA
-      const base: Titulo = {
-        id: "",
-        cliente_id: cli.id,
-        cliente: cli.razao_social,
-        cnpj: cli.cnpj ?? "",
-        telefone: cli.telefone ?? "",
-        nome_contato: cli.nome_contato ?? null,
-        mensal_site: m.extrato.valorOriginal ?? m.extrato.valor,
-        mensal_real: Number(cli.valor_pratico) || 0,
-        custo_boleto: configFinanceira?.custo_boleto_padrao ?? 3.45,
-        francisco_pct: configFinanceira?.percentual_repasse_francisco ?? 5,
-        vencimento: venc ? Number(venc.slice(0, 2)) : Number(cli.vencimento) || 5,
-        mes_ano: m.extrato.mesVencimento ?? m.extrato.dataOriginal.slice(3, 10),
-        tipo_cobranca: "RECORRENTE",
-        status_assinatura: "ATIVO",
-        situacao: "ABERTO",
-        deleted_at: null,
-        pago_em: null,
-        forma_pagamento: null,
-        dias_atraso: null,
-        efi_status: "",
-        efi_link_pagamento: "",
-        efi_linha_digitavel: "",
-      };
-      const valores = calcularValoresBaixaTitulo({
-        titulo: base,
-        valorPago: m.extrato.valor,
-        dataPagamentoIso: m.extrato.dataIso,
-        config: configFinanceira,
-      });
-      const { id: _id, deleted_at: _d, efi_status: _e1, efi_link_pagamento: _e2, efi_linha_digitavel: _e3, ...input } = base;
-      await saveTitulo.mutateAsync({ values: { ...input, ...valores, situacao: "PAGO" } as any });
-      setMatches((prev) => prev.filter((x) => x.extrato.id !== m.extrato.id));
+      const { base, payload } = montarPayloadTituloPago(m, cli);
+      await saveTitulo.mutateAsync({ values: payload as any });
+      if (m.salvarVinculo && m.extrato.nomePagador) {
+        const existeAlias = aliasesBancarios.some(
+          (a) =>
+            normalizarNomeParaComparacao(a.nome_extrato) ===
+            normalizarNomeParaComparacao(m.extrato.nomePagador),
+        );
+        if (!existeAlias) {
+          await salvarAliasBancario(cli.id, m.extrato.nomePagador);
+        }
+      }
+      setMatches((prev) =>
+        prev.map((x) =>
+          x.extrato.id === m.extrato.id
+            ? { ...x, tituloJaPago: { ...base, ...payload } as Titulo }
+            : x,
+        ),
+      );
       toast.success(`Lançado e baixado: ${cli.razao_social} (${base.mes_ano}).`);
       if (onSuccess) onSuccess();
     } catch (err) {
@@ -248,6 +324,29 @@ export function ConciliacaoEfiDialog({
     [matches],
   );
 
+  const identificadosSemLancamento = useMemo(
+    () => naoEncontrados.filter((m) => clienteDoMatch(m) !== null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [naoEncontrados, clientesCadastrados, aliasesBancarios, aliasesCnpj],
+  );
+
+  const naoCadastradosSemVinculo = useMemo(
+    () => naoEncontrados.filter((m) => clienteDoMatch(m) === null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [naoEncontrados, clientesCadastrados, aliasesBancarios, aliasesCnpj],
+  );
+
+  const naoEncontradosFiltrados = useMemo(() => {
+    if (subFiltroNaoEncontrados === "identificados") return identificadosSemLancamento;
+    if (subFiltroNaoEncontrados === "nao-cadastrados") return naoCadastradosSemVinculo;
+    return naoEncontrados;
+  }, [
+    subFiltroNaoEncontrados,
+    naoEncontrados,
+    identificadosSemLancamento,
+    naoCadastradosSemVinculo,
+  ]);
+
   const selecionadosBaixa = useMemo(
     () => encontrados.filter((m) => m.selecionadoParaBaixa),
     [encontrados],
@@ -257,6 +356,109 @@ export function ConciliacaoEfiDialog({
     () => selecionadosBaixa.reduce((acc, m) => acc + m.extrato.valor, 0),
     [selecionadosBaixa],
   );
+
+  const totalEncontrados = useMemo(
+    () => encontrados.reduce((acc, m) => acc + m.extrato.valor, 0),
+    [encontrados],
+  );
+
+  const totalNaoEncontradosFiltrados = useMemo(
+    () => naoEncontradosFiltrados.reduce((acc, m) => acc + m.extrato.valor, 0),
+    [naoEncontradosFiltrados],
+  );
+
+  const totalJaBaixados = useMemo(
+    () => jaBaixados.reduce((acc, m) => acc + m.extrato.valor, 0),
+    [jaBaixados],
+  );
+
+  const totalIdentificadosSemLancamento = useMemo(
+    () => identificadosSemLancamento.reduce((acc, m) => acc + m.extrato.valor, 0),
+    [identificadosSemLancamento],
+  );
+
+  function renderDetalhesEncargos(extrato: ItemExtratoProcessado) {
+    const partes: string[] = [];
+    if (extrato.valorOriginal != null) {
+      partes.push(`Original: ${formatCurrency(extrato.valorOriginal)}`);
+    }
+    if (extrato.jurosMulta != null) {
+      partes.push(`Juros/Multa: ${formatCurrency(extrato.jurosMulta)}`);
+    }
+    if (extrato.taxaEfi != null) {
+      partes.push(`Taxa Efí: ${formatCurrency(extrato.taxaEfi)}`);
+    }
+    if (partes.length === 0) return null;
+
+    return (
+      <div className="text-[10px] text-slate-400 tabular-nums mt-0.5">
+        {partes.join(" • ")}
+      </div>
+    );
+  }
+
+  async function executarLancarTodosIdentificados() {
+    if (identificadosSemLancamento.length === 0) return;
+
+    setLancandoTodos(true);
+    try {
+      const itensComCliente = identificadosSemLancamento
+        .map((m) => ({ match: m, cli: clienteDoMatch(m) }))
+        .filter((item): item is { match: MatchConciliacao; cli: ClienteMatchInfo } => item.cli !== null);
+
+      const criados = itensComCliente.map(({ match, cli }) => ({
+        extratoId: match.extrato.id,
+        match,
+        cli,
+        ...montarPayloadTituloPago(match, cli),
+      }));
+
+      await insertMany.mutateAsync(criados.map((c) => c.payload as any));
+
+      const aliasesExistentes = new Set(
+        aliasesBancarios.map((a) => normalizarNomeParaComparacao(a.nome_extrato)),
+      );
+      let aliasesSalvosCount = 0;
+
+      for (const { match, cli } of itensComCliente) {
+        if (!match.salvarVinculo || !match.extrato.nomePagador) continue;
+        const nomeNorm = normalizarNomeParaComparacao(match.extrato.nomePagador);
+        if (!nomeNorm || aliasesExistentes.has(nomeNorm)) continue;
+        const salvo = await salvarAliasBancario(cli.id, match.extrato.nomePagador);
+        if (salvo) {
+          aliasesExistentes.add(nomeNorm);
+          aliasesSalvosCount++;
+        }
+      }
+
+      const mapaCriados = new Map(criados.map((c) => [c.extratoId, c]));
+      setMatches((prev) =>
+        prev.map((m) => {
+          const criado = mapaCriados.get(m.extrato.id);
+          if (!criado) return m;
+          return {
+            ...m,
+            tituloJaPago: { ...criado.base, ...criado.payload } as Titulo,
+          };
+        }),
+      );
+
+      toast.success(
+        `${criados.length} lançamento(s) criado(s) e baixado(s) como PAGO!${aliasesSalvosCount > 0 ? ` (${aliasesSalvosCount} novo(s) vínculo(s) salvo(s))` : ""
+        }`,
+      );
+      setConfirmarLancarTodosOpen(false);
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível lançar e baixar os itens identificados.",
+      );
+    } finally {
+      setLancandoTodos(false);
+    }
+  }
 
   // Marcar/Desmarcar seleção de um encontrado
   function toggleSelecao(idExtrato: string) {
@@ -318,13 +520,13 @@ export function ConciliacaoEfiDialog({
       prev.map((m) =>
         m.extrato.id === idExtrato
           ? {
-              ...m,
-              titulo: null,
-              clienteNome: "",
-              metodo: null,
-              confianca: "nenhuma",
-              selecionadoParaBaixa: false,
-            }
+            ...m,
+            titulo: null,
+            clienteNome: "",
+            metodo: null,
+            confianca: "nenhuma",
+            selecionadoParaBaixa: false,
+          }
           : m,
       ),
     );
@@ -373,8 +575,7 @@ export function ConciliacaoEfiDialog({
       }
 
       toast.success(
-        `${baixadosCount} lançamento(s) baixado(s) como PAGO com sucesso!${
-          aliasesSalvosCount > 0 ? ` (${aliasesSalvosCount} novo(s) vínculo(s) salvo(s))` : ""
+        `${baixadosCount} lançamento(s) baixado(s) como PAGO com sucesso!${aliasesSalvosCount > 0 ? ` (${aliasesSalvosCount} novo(s) vínculo(s) salvo(s))` : ""
         }`,
       );
 
@@ -607,11 +808,10 @@ export function ConciliacaoEfiDialog({
                     return (
                       <div
                         key={m.extrato.id}
-                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border transition-all ${
-                          m.selecionadoParaBaixa
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border transition-all ${m.selecionadoParaBaixa
                             ? "bg-slate-50/80 border-slate-300"
                             : "bg-white border-slate-200 opacity-60"
-                        }`}
+                          }`}
                       >
                         <div className="flex items-start gap-3 min-w-0">
                           <Checkbox
@@ -787,135 +987,212 @@ export function ConciliacaoEfiDialog({
                     </p>
                   </div>
                 ) : (
-                  naoEncontrados.map((m) => {
-                    // Ordena títulos abertos destacando os que possuem o mesmo valor do extrato
-                    const titulosOrdenados = [...titulosAbertos].sort((a, b) => {
-                      const ref = m.extrato.valorOriginal ?? m.extrato.valor;
-                      const diffA = Math.abs(parseNumber(a.mensal_site) - ref);
-                      const diffB = Math.abs(parseNumber(b.mensal_site) - ref);
-                      return diffA - diffB;
-                    });
-
-                    return (
-                      <div
-                        key={m.extrato.id}
-                        className="p-4 rounded-xl border border-slate-200 bg-white space-y-3"
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2.5">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm text-slate-900">
-                                {m.extrato.nomePagador}
-                              </span>
-                              <Badge variant="outline" className="text-[10px] text-amber-700 bg-amber-50 border-amber-200">
-                                Não Identificado
-                              </Badge>
-                            </div>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              {m.extrato.cobrancaId ? `Cobrança • ${m.extrato.cobrancaId}` : ""}
-                              {m.extrato.documento
-                                ? ` · Doc. ${m.extrato.documento}`
-                                : ` · Protocolo: ${m.extrato.protocolo}`}
-                              {m.extrato.vencimentoOriginal
-                                ? ` · Venc. ${m.extrato.vencimentoOriginal}`
-                                : ""}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-sm font-extrabold text-emerald-600 tabular-nums">
-                              {formatCurrency(m.extrato.valor)}
-                            </span>
-                            <span className="block text-[11px] text-slate-400">
-                              Data: {m.extrato.dataOriginal}
-                            </span>
-                          </div>
-                        </div>
-
-                        {(() => {
-                          const cli = clienteDoItem(m.extrato.documento);
-                          if (!cli) return null;
-                          return (
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
-                              <span className="text-xs text-emerald-900">
-                                Cliente encontrado: <strong>{cli.razao_social}</strong> — sem lançamento de{" "}
-                                {m.extrato.mesVencimento ?? "mês"} no sistema.
-                              </span>
-                              <Button
-                                size="sm"
-                                disabled={lancando === m.extrato.id}
-                                onClick={() => lancarComoPago(m)}
-                              >
-                                {lancando === m.extrato.id ? "Lançando..." : "Lançar como pago"}
-                              </Button>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Combobox de Lançamentos em Aberto com destaque de mesmo valor */}
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
-                            <span>Vincular ao lançamento em aberto:</span>
-                            <span className="text-[11px] font-normal text-slate-400">
-                              {titulosAbertos.length} lançamentos abertos disponíveis
-                            </span>
-                          </label>
-
-                          <Select
-                            onValueChange={(tituloId) => {
-                              vincularManualmente(m.extrato.id, tituloId, m.salvarVinculo);
-                            }}
+                  <>
+                    {/* Barra de Ação em Lote + Sub-filtros rápidos */}
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSubFiltroNaoEncontrados("todos")}
+                            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer border ${subFiltroNaoEncontrados === "todos"
+                                ? "bg-slate-900 text-white border-slate-900"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                              }`}
                           >
-                            <SelectTrigger className="w-full text-xs h-9 bg-slate-50 border-slate-200 font-medium">
-                              <SelectValue placeholder="Selecione o lançamento correspondente..." />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-60">
-                              {titulosOrdenados.map((t) => {
-                                const mesmoValor =
-                                  Math.abs(
-                                    parseNumber(t.mensal_site) -
-                                      (m.extrato.valorOriginal ?? m.extrato.valor),
-                                  ) < 0.05;
-
-                                return (
-                                  <SelectItem key={t.id} value={t.id} className="text-xs py-2">
-                                    <div className="flex items-center justify-between gap-4 w-full">
-                                      <span className="font-semibold text-slate-800">
-                                        {t.cliente}{" "}
-                                        <span className="text-slate-400 font-normal">
-                                          ({t.mes_ano})
-                                        </span>
-                                      </span>
-                                      <div className="flex items-center gap-1.5">
-                                        {mesmoValor ? (
-                                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px] py-0 px-1.5">
-                                            ⭐ Mesmo valor ({formatCurrency(parseNumber(t.mensal_site))})
-                                          </Badge>
-                                        ) : (
-                                          <span className="text-slate-500 tabular-nums font-mono text-[11px]">
-                                            {formatCurrency(parseNumber(t.mensal_site))}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </SelectItem>
-                                );
-                              })}
-                            </SelectContent>
-                          </Select>
+                            Todos ({naoEncontrados.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSubFiltroNaoEncontrados("identificados")}
+                            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer border ${subFiltroNaoEncontrados === "identificados"
+                                ? "bg-sky-600 text-white border-sky-600"
+                                : "bg-white text-sky-700 border-sky-200 hover:bg-sky-50"
+                              }`}
+                          >
+                            Cliente identificado / Sem lançamento ({identificadosSemLancamento.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSubFiltroNaoEncontrados("nao-cadastrados")}
+                            className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer border ${subFiltroNaoEncontrados === "nao-cadastrados"
+                                ? "bg-amber-600 text-white border-amber-600"
+                                : "bg-white text-amber-700 border-amber-200 hover:bg-amber-50"
+                              }`}
+                          >
+                            Não cadastrados / Sem vínculo ({naoCadastradosSemVinculo.length})
+                          </button>
                         </div>
 
-                        <label className="flex items-center gap-2 text-xs text-purple-800 font-medium cursor-pointer pt-1 select-none">
-                          <Checkbox
-                            checked={m.salvarVinculo}
-                            onCheckedChange={() => toggleSalvarVinculo(m.extrato.id)}
-                          />
-                          <span>
-                            Salvar vínculo para próximas importações (gravar na tabela de aliases)
-                          </span>
-                        </label>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={identificadosSemLancamento.length === 0 || lancandoTodos}
+                          onClick={() => setConfirmarLancarTodosOpen(true)}
+                          className="shrink-0 text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white gap-1.5 shadow-sm"
+                        >
+                          {lancandoTodos ? (
+                            <>
+                              <RefreshCw className="size-3.5 animate-spin" />
+                              Lançando...
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="size-3.5" />
+                              Lançar todos identificados ({identificadosSemLancamento.length})
+                            </>
+                          )}
+                        </Button>
                       </div>
-                    );
-                  })
+                    </div>
+
+                    {naoEncontradosFiltrados.length === 0 ? (
+                      <div className="py-10 text-center text-slate-500 text-xs">
+                        Nenhum item corresponde ao sub-filtro selecionado.
+                      </div>
+                    ) : (
+                      naoEncontradosFiltrados.map((m) => {
+                        const cli = clienteDoMatch(m);
+                        // Ordena títulos abertos destacando os que possuem o mesmo valor do extrato
+                        const titulosOrdenados = [...titulosAbertos].sort((a, b) => {
+                          const ref = m.extrato.valorOriginal ?? m.extrato.valor;
+                          const diffA = Math.abs(parseNumber(a.mensal_site) - ref);
+                          const diffB = Math.abs(parseNumber(b.mensal_site) - ref);
+                          return diffA - diffB;
+                        });
+
+                        return (
+                          <div
+                            key={m.extrato.id}
+                            className="p-4 rounded-xl border border-slate-200 bg-white space-y-3"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2.5">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-sm text-slate-900">
+                                    {m.extrato.nomePagador}
+                                  </span>
+                                  {cli ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] text-sky-700 bg-sky-50 border-sky-200 gap-1"
+                                    >
+                                      <UserCheck className="size-3" />
+                                      Sem Lançamento
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] text-amber-700 bg-amber-50 border-amber-200"
+                                    >
+                                      Não Identificado
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                  {m.extrato.cobrancaId ? `Cobrança • ${m.extrato.cobrancaId}` : ""}
+                                  {m.extrato.documento
+                                    ? ` · Doc. ${m.extrato.documento}`
+                                    : ` · Protocolo: ${m.extrato.protocolo}`}
+                                  {m.extrato.vencimentoOriginal
+                                    ? ` · Venc. ${m.extrato.vencimentoOriginal}`
+                                    : ""}
+                                </p>
+                              </div>
+                              <div className="text-right">
+                                <span className="text-sm font-extrabold text-emerald-600 tabular-nums">
+                                  {formatCurrency(m.extrato.valor)}
+                                </span>
+                                {renderDetalhesEncargos(m.extrato)}
+                                <span className="block text-[11px] text-slate-400">
+                                  Data: {m.extrato.dataOriginal}
+                                </span>
+                              </div>
+                            </div>
+
+                            {cli && (
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 p-2.5">
+                                <span className="text-xs text-sky-900">
+                                  Cliente encontrado: <strong>{cli.razao_social}</strong> — sem lançamento de{" "}
+                                  {m.extrato.mesVencimento ?? m.extrato.dataOriginal.slice(3, 10)} no sistema.
+                                </span>
+                                <Button
+                                  size="sm"
+                                  disabled={lancando === m.extrato.id || lancandoTodos}
+                                  onClick={() => lancarComoPago(m)}
+                                >
+                                  {lancando === m.extrato.id ? "Lançando..." : "Lançar como pago"}
+                                </Button>
+                              </div>
+                            )}
+
+                            {/* Combobox de Lançamentos em Aberto com destaque de mesmo valor */}
+                            <div className="space-y-1.5">
+                              <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
+                                <span>Vincular ao lançamento em aberto:</span>
+                                <span className="text-[11px] font-normal text-slate-400">
+                                  {titulosAbertos.length} lançamentos abertos disponíveis
+                                </span>
+                              </label>
+
+                              <Select
+                                onValueChange={(tituloId) => {
+                                  vincularManualmente(m.extrato.id, tituloId, m.salvarVinculo);
+                                }}
+                              >
+                                <SelectTrigger className="w-full text-xs h-9 bg-slate-50 border-slate-200 font-medium">
+                                  <SelectValue placeholder="Selecione o lançamento correspondente..." />
+                                </SelectTrigger>
+                                <SelectContent className="max-h-60">
+                                  {titulosOrdenados.map((t) => {
+                                    const mesmoValor =
+                                      Math.abs(
+                                        parseNumber(t.mensal_site) -
+                                        (m.extrato.valorOriginal ?? m.extrato.valor),
+                                      ) < 0.05;
+
+                                    return (
+                                      <SelectItem key={t.id} value={t.id} className="text-xs py-2">
+                                        <div className="flex items-center justify-between gap-4 w-full">
+                                          <span className="font-semibold text-slate-800">
+                                            {t.cliente}{" "}
+                                            <span className="text-slate-400 font-normal">
+                                              ({t.mes_ano})
+                                            </span>
+                                          </span>
+                                          <div className="flex items-center gap-1.5">
+                                            {mesmoValor ? (
+                                              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px] py-0 px-1.5">
+                                                ⭐ Mesmo valor ({formatCurrency(parseNumber(t.mensal_site))})
+                                              </Badge>
+                                            ) : (
+                                              <span className="text-slate-500 tabular-nums font-mono text-[11px]">
+                                                {formatCurrency(parseNumber(t.mensal_site))}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </SelectItem>
+                                    );
+                                  })}
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <label className="flex items-center gap-2 text-xs text-purple-800 font-medium cursor-pointer pt-1 select-none">
+                              <Checkbox
+                                checked={m.salvarVinculo}
+                                onCheckedChange={() => toggleSalvarVinculo(m.extrato.id)}
+                              />
+                              <span>
+                                Salvar vínculo para próximas importações (gravar na tabela de aliases)
+                              </span>
+                            </label>
+                          </div>
+                        );
+                      })
+                    )}
+                  </>
                 )}
               </TabsContent>
             </Tabs>
@@ -923,15 +1200,34 @@ export function ConciliacaoEfiDialog({
         )}
 
         <DialogFooter className="p-4 border-t bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="text-xs text-slate-500 flex items-center gap-2">
-            {matches.length > 0 && (
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+            {matches.length > 0 && activeTab === "encontrados" && (
               <>
                 <span className="font-semibold text-slate-800">
-                  {selecionadosBaixa.length} de {encontrados.length} selecionado(s)
+                  {encontrados.length} item(ns) nesta aba • Total:{" "}
+                  {formatCurrency(totalEncontrados)}
                 </span>
-                <span>•</span>
-                <span>Total: {formatCurrency(totalValorSelecionado)}</span>
+                {selecionadosBaixa.length !== encontrados.length && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Selecionados: {selecionadosBaixa.length} (
+                      {formatCurrency(totalValorSelecionado)})
+                    </span>
+                  </>
+                )}
               </>
+            )}
+            {matches.length > 0 && activeTab === "nao-encontrados" && (
+              <span className="font-semibold text-slate-800">
+                {naoEncontradosFiltrados.length} item(ns) nesta aba • Total:{" "}
+                {formatCurrency(totalNaoEncontradosFiltrados)}
+              </span>
+            )}
+            {matches.length > 0 && activeTab === "ja-baixados" && (
+              <span className="font-semibold text-slate-800">
+                {jaBaixados.length} item(ns) nesta aba • Total: {formatCurrency(totalJaBaixados)}
+              </span>
             )}
           </div>
 
@@ -945,7 +1241,7 @@ export function ConciliacaoEfiDialog({
               Fechar
             </Button>
 
-            {matches.length > 0 && (
+            {matches.length > 0 && activeTab === "encontrados" && (
               <Button
                 type="button"
                 disabled={salvandoBaixa || selecionadosBaixa.length === 0}
@@ -967,6 +1263,33 @@ export function ConciliacaoEfiDialog({
             )}
           </div>
         </DialogFooter>
+
+        <AlertDialog open={confirmarLancarTodosOpen} onOpenChange={setConfirmarLancarTodosOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Lançar todos identificados</AlertDialogTitle>
+              <AlertDialogDescription>
+                Será criado um lançamento no mês correspondente já marcado como{" "}
+                <strong>PAGO</strong> para{" "}
+                <strong>{identificadosSemLancamento.length}</strong> cliente(s) identificado(s),
+                totalizando <strong>{formatCurrency(totalIdentificadosSemLancamento)}</strong>.
+                Os vínculos marcados serão salvos para as próximas importações.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={lancandoTodos}>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={lancandoTodos}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void executarLancarTodosIdentificados();
+                }}
+              >
+                {lancandoTodos ? "Lançando..." : "Confirmar e baixar"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );

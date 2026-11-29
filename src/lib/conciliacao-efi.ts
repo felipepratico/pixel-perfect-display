@@ -54,6 +54,10 @@ export type ItemExtratoProcessado = {
   documento: string | null;
   /** Valor original do boleto, sem juros/multa, quando o arquivo informa. */
   valorOriginal: number | null;
+  /** Juros/multa, quando o arquivo informa ou pode ser apurado pela diferença. */
+  jurosMulta: number | null;
+  /** Taxa Efí, quando o arquivo informa. */
+  taxaEfi: number | null;
   /** Mês de referência do vencimento no formato MM/AAAA, quando o arquivo informa. */
   mesVencimento: string | null;
   /** Data de vencimento original (DD/MM/AAAA), quando o arquivo informa. */
@@ -169,6 +173,27 @@ export function parseItemExtratoEfi(item: ItemExtratoEfi, index: number): ItemEx
 
   const valor = parseValorBrasileiro(item.Valor);
   const { iso: dataIso } = parseDataBrasileira(item.Data);
+  const rawObj = item as Record<string, unknown>;
+  const rawOriginal =
+    rawObj["ValorOriginal"] ?? rawObj["Valor_Original"] ?? rawObj["valor_original"] ?? rawObj["ValorNominal"] ?? rawObj["valor_nominal"];
+  const valorOriginal =
+    rawOriginal !== undefined && rawOriginal !== null && String(rawOriginal).trim() !== ""
+      ? parseValorBrasileiro(rawOriginal as string | number)
+      : null;
+  const rawJuros =
+    rawObj["JurosMulta"] ?? rawObj["Juros_Multa"] ?? rawObj["juros_multa"] ?? rawObj["Encargos"] ?? rawObj["encargos"];
+  const jurosMulta =
+    rawJuros !== undefined && rawJuros !== null && String(rawJuros).trim() !== ""
+      ? parseValorBrasileiro(rawJuros as string | number)
+      : valorOriginal !== null && valor > valorOriginal
+        ? Number((valor - valorOriginal).toFixed(2))
+        : null;
+  const rawTaxa =
+    rawObj["TaxaEfi"] ?? rawObj["Taxa_Efi"] ?? rawObj["taxa_efi"] ?? rawObj["Taxa"] ?? rawObj["taxa"] ?? rawObj["Tarifa"] ?? rawObj["tarifa"];
+  const taxaEfi =
+    rawTaxa !== undefined && rawTaxa !== null && String(rawTaxa).trim() !== ""
+      ? parseValorBrasileiro(rawTaxa as string | number)
+      : null;
 
   return {
     id: `extrato-${index}-${item.Protocolo || Math.random()}`,
@@ -180,7 +205,9 @@ export function parseItemExtratoEfi(item: ItemExtratoEfi, index: number): ItemEx
     valor,
     protocolo: String(item.Protocolo || ""),
     documento: null,
-    valorOriginal: null,
+    valorOriginal,
+    jurosMulta,
+    taxaEfi,
     mesVencimento: null,
     vencimentoOriginal: null,
   };
@@ -245,6 +272,20 @@ export function parseItemRelatorioEfi(
   const documento = String(item.customer?.document ?? "").replace(/\D/g, "") || null;
   const total = item.total ?? null;
 
+  const valor = Number((Number(centavosPagos) / 100).toFixed(2));
+  const valorOriginal = total === null ? null : Number((Number(total) / 100).toFixed(2));
+  const jurosMulta =
+    valorOriginal !== null && valor > valorOriginal
+      ? Number((valor - valorOriginal).toFixed(2))
+      : valorOriginal !== null
+        ? 0
+        : null;
+  const rawFee = (item as Record<string, unknown>)["fee"] ?? (item as Record<string, unknown>)["taxa"];
+  const taxaEfi =
+    rawFee !== undefined && rawFee !== null && !Number.isNaN(Number(rawFee))
+      ? Number((Number(rawFee) / 100).toFixed(2))
+      : null;
+
   return {
     id: `efi-${index}-${item.charge_id}`,
     raw: item,
@@ -252,10 +293,12 @@ export function parseItemRelatorioEfi(
     nomePagador: String(item.customer?.name ?? "").trim(),
     dataOriginal: pagoEm.texto,
     dataIso: pagoEm.iso,
-    valor: Number((Number(centavosPagos) / 100).toFixed(2)),
+    valor,
     protocolo: String(item.charge_id),
     documento,
-    valorOriginal: total === null ? null : Number((Number(total) / 100).toFixed(2)),
+    valorOriginal,
+    jurosMulta,
+    taxaEfi,
     mesVencimento: vencimento ? vencimento.data.slice(3) : null,
     vencimentoOriginal: vencimento ? vencimento.data : null,
   };
