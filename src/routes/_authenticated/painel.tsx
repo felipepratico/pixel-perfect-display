@@ -1063,6 +1063,30 @@ function Painel() {
         onNovaAssinatura={abrirNovaAssinatura}
         onGerarTitulo={gerarTituloDoCliente}
         onCriarAssinaturaParaCliente={abrirNovaAssinaturaParaCliente}
+        onExcluirSelecionados={async (itens) => {
+          const tituloIds = itens.flatMap((it) => it.ids);
+          const clienteIdsParaInativar = [
+            ...new Set(
+              itens
+                .filter((it) => it.clienteId)
+                .map((it) => it.clienteId as string),
+            ),
+          ];
+          try {
+            if (tituloIds.length > 0) {
+              await removeMany.mutateAsync(tituloIds);
+            }
+            for (const clienteId of clienteIdsParaInativar) {
+              await patchCliente.mutateAsync({
+                id: clienteId,
+                values: { status: "INATIVO" },
+              });
+            }
+            toast.success(`${itens.length} item(ns) removido(s) da lista de assinaturas.`);
+          } catch (error) {
+            erro(error);
+          }
+        }}
       />
       <NovaAssinaturaDialog
         open={novaAssOpen}

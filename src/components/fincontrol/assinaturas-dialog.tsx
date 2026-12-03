@@ -1,6 +1,16 @@
-import { CalendarDays, CalendarPlus, Maximize, Minimize, Plus } from "lucide-react";
+import { CalendarDays, CalendarPlus, CheckSquare, Maximize, Minimize, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -14,12 +24,13 @@ import { Label } from "@/components/ui/label";
 import {
   chaveClienteDoTitulo,
   chaveDoCliente,
+  clienteIdDoTitulo,
   computeRow,
   formatCurrency,
   mesAnoRank,
   type Titulo,
 } from "@/lib/fincontrol";
-import { valorContrato, valorBoletoCliente as valorBoleto, type Cliente } from "@/lib/clientes";
+import { valorBoletoCliente as valorBoleto, type Cliente } from "@/lib/clientes";
 
 type Linha = {
   chave: string;
@@ -47,6 +58,7 @@ export function AssinaturasDialog({
   onNovaAssinatura,
   onGerarTitulo,
   onCriarAssinaturaParaCliente,
+  onExcluirSelecionados,
 }: {
   open: boolean;
   titulos: Titulo[];
@@ -62,6 +74,10 @@ export function AssinaturasDialog({
   onGerarTitulo?: (clienteId: string) => void;
   /** Abre a pré-confirmação de nova assinatura para um cliente sem título. */
   onCriarAssinaturaParaCliente?: (clienteId: string) => void;
+  /** Remove/inativa os itens selecionados da lista de assinaturas. */
+  onExcluirSelecionados?: (
+    itens: { ids: string[]; clienteId: string | null; virtual: boolean }[],
+  ) => void | Promise<void>;
 }) {
   const porCliente = new Map<string, Linha>();
   for (const titulo of titulos) {
@@ -76,7 +92,7 @@ export function AssinaturasDialog({
       ativa: false,
       rank: -1,
       ids: [],
-      clienteId: null,
+      clienteId: clienteIdDoTitulo(titulo, clientes),
       virtual: false,
     };
     // Valor e vencimento vêm do mês mais recente do cliente.
@@ -118,6 +134,8 @@ export function AssinaturasDialog({
   const [filtroLinha, setFiltroLinha] = useState<FiltroLinha>("TODOS");
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
   const [fullscreen, setFullscreen] = useState(false);
+  const [confirmarExcluirOpen, setConfirmarExcluirOpen] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
 
   // Aplica o filtro de exibição sobre as linhas já computadas.
   const linhasFiltradas = useMemo(() => {
@@ -131,21 +149,51 @@ export function AssinaturasDialog({
     }
   }, [linhas, filtroLinha]);
 
-  const temSelecao = selecionados.size > 0;
-  const selecionadosArray = [...selecionados];
+  const linhasSelecionadas = useMemo(
+    () => linhasFiltradas.filter((l) => selecionados.has(l.chave)),
+    [linhasFiltradas, selecionados],
+  );
+  const temSelecao = linhasSelecionadas.length > 0;
+  const todosSelecionados =
+    linhasFiltradas.length > 0 && linhasSelecionadas.length === linhasFiltradas.length;
 
-  function toggleSelecao(clienteId: string | null) {
-    if (!clienteId) return;
+  function toggleSelecao(chave: string) {
     setSelecionados((prev) => {
       const n = new Set(prev);
-      if (n.has(clienteId)) n.delete(clienteId);
-      else n.add(clienteId);
+      if (n.has(chave)) n.delete(chave);
+      else n.add(chave);
       return n;
     });
   }
 
+  function toggleSelecionarTodos() {
+    if (todosSelecionados) {
+      setSelecionados(new Set());
+    } else {
+      setSelecionados(new Set(linhasFiltradas.map((l) => l.chave)));
+    }
+  }
+
   function limparSelecao() {
     setSelecionados(new Set());
+  }
+
+  async function confirmarExclusaoSelecionados() {
+    if (!onExcluirSelecionados || linhasSelecionadas.length === 0) return;
+    setExcluindo(true);
+    try {
+      await onExcluirSelecionados(
+        linhasSelecionadas.map((l) => ({
+          ids: l.ids,
+          clienteId: l.clienteId,
+          virtual: l.virtual,
+        })),
+      );
+      limparSelecao();
+      setConfirmarExcluirOpen(false);
+    } finally {
+      setExcluindo(false);
+    }
   }
 
   return (
@@ -230,16 +278,28 @@ export function AssinaturasDialog({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold text-partner">
                 MRR ativo estimado:{" "}
                 <span className="font-extrabold">
                   {valoresVisiveis ? formatCurrency(mrr) : "R$ ••••••"} /mês
                 </span>
               </span>
+              {linhasFiltradas.length > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={todosSelecionados ? "default" : "outline"}
+                  className="h-7 gap-1 text-xs"
+                  onClick={toggleSelecionarTodos}
+                >
+                  <CheckSquare className="size-3.5" />
+                  {todosSelecionados ? "Desmarcar todos" : "Selecionar todos"}
+                </Button>
+              ) : null}
               {temSelecao ? (
                 <div className="flex items-center gap-2 px-2 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 text-[11px] font-semibold">
-                  {selecionadosArray.length} selecionado(s){" "}
+                  {linhasSelecionadas.length} selecionado(s){" "}
                   <Button
                     type="button"
                     size="sm"
@@ -255,6 +315,19 @@ export function AssinaturasDialog({
                   {ativas.length} ativas
                 </span>
               )}
+              {temSelecao && onExcluirSelecionados ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="h-7 gap-1 text-xs"
+                  disabled={excluindo}
+                  onClick={() => setConfirmarExcluirOpen(true)}
+                >
+                  <Trash2 className="size-3.5" />
+                  Apagar selecionados ({linhasSelecionadas.length})
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
@@ -265,14 +338,16 @@ export function AssinaturasDialog({
                 <Plus className="size-3.5" />
                 Adicionar assinatura
               </Button>
-              {temSelecao && onCriarAssinaturaParaCliente ? (
+              {temSelecao &&
+              onCriarAssinaturaParaCliente &&
+              linhasSelecionadas.some((l) => l.clienteId) ? (
                 <Button
                   type="button"
                   size="sm"
                   variant="default"
                   className="h-7 gap-1 text-xs bg-emerald-600 text-white hover:bg-emerald-700"
                   onClick={() => {
-                    const primeiro = selecionadosArray[0];
+                    const primeiro = linhasSelecionadas.find((l) => l.clienteId)?.clienteId;
                     if (primeiro) onCriarAssinaturaParaCliente(primeiro);
                   }}
                 >
@@ -290,26 +365,13 @@ export function AssinaturasDialog({
             <table className="w-full whitespace-nowrap text-left text-xs">
               <thead className="bg-muted text-[10px] font-bold uppercase text-muted-foreground sticky top-0 z-10">
                 <tr>
-                  <th className="p-3 text-center">
-                    {temSelecao ? (
-                      <Checkbox
-                        checked={
-                          selecionadosArray.length === linhasFiltradas.length &&
-                          linhasFiltradas.length > 0
-                        }
-                        onCheckedChange={(checked) => {
-                          if (checked) {
-                            linhasFiltradas
-                              .filter((l) => l.clienteId)
-                              .forEach((l) =>
-                                setSelecionados((prev) => new Set([...prev, l.clienteId!])),
-                              );
-                          } else {
-                            limparSelecao();
-                          }
-                        }}
-                      />
-                    ) : null}
+                  <th className="p-3 text-center w-10">
+                    <Checkbox
+                      aria-label="Selecionar todos"
+                      checked={todosSelecionados}
+                      disabled={linhasFiltradas.length === 0}
+                      onCheckedChange={() => toggleSelecionarTodos()}
+                    />
                   </th>
                   <th className="p-3">Cliente</th>
                   <th className="p-3 text-right">Valor mensal</th>
@@ -322,14 +384,13 @@ export function AssinaturasDialog({
                 {linhasFiltradas.map((linha) => {
                   const estaSelecionado = selecionados.has(linha.chave);
                   return (
-                    <tr key={linha.chave} className={estaSelecionado ? "bg-emerald-50" : ""}>
+                    <tr key={linha.chave} className={estaSelecionado ? "bg-emerald-500/10" : ""}>
                       <td className="p-3 text-center">
-                        {temSelecao && linha.clienteId ? (
-                          <Checkbox
-                            checked={estaSelecionado}
-                            onCheckedChange={() => toggleSelecao(linha.clienteId)}
-                          />
-                        ) : null}
+                        <Checkbox
+                          aria-label={`Selecionar ${linha.cliente}`}
+                          checked={estaSelecionado}
+                          onCheckedChange={() => toggleSelecao(linha.chave)}
+                        />
                       </td>
                       <td className="p-3 font-bold">
                         {linha.cliente}
@@ -363,9 +424,9 @@ export function AssinaturasDialog({
                                 size="sm"
                                 variant={estaSelecionado ? "default" : "outline"}
                                 className="h-7 gap-1 text-xs bg-emerald-600 text-white hover:bg-emerald-700"
-                                onClick={() => toggleSelecao(linha.clienteId as string)}
+                                onClick={() => toggleSelecao(linha.chave)}
                               >
-                                Selecionar
+                                {estaSelecionado ? "Selecionado" : "Selecionar"}
                               </Button>
                               <Button
                                 type="button"
@@ -419,6 +480,33 @@ export function AssinaturasDialog({
             </table>
           </div>
         </div>
+
+        <AlertDialog open={confirmarExcluirOpen} onOpenChange={setConfirmarExcluirOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Apagar selecionados da lista</AlertDialogTitle>
+              <AlertDialogDescription>
+                Você selecionou <strong>{linhasSelecionadas.length}</strong> assinatura(s). Os
+                títulos recorrentes selecionados serão movidos para a lixeira e clientes sem título
+                gerado terão o status alterado para <strong>INATIVO</strong> (removidos da lista de
+                assinaturas ativas). Deseja continuar?
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={excluindo}>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={excluindo}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void confirmarExclusaoSelecionados();
+                }}
+              >
+                {excluindo ? "Apagando..." : `Apagar (${linhasSelecionadas.length})`}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
