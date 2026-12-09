@@ -150,6 +150,15 @@ export function ConciliacaoEfiDialog({
     return (porNome as ClienteMatchInfo) ?? null;
   }
 
+  /** Título em aberto já existente do mesmo cliente no mês de referência. */
+  function tituloAbertoExistente(cliId: string, mesAno: string): Titulo | null {
+    return (
+      titulosAbertos.find(
+        (t) => t.cliente_id === cliId && t.mes_ano === mesAno && !t.deleted_at,
+      ) ?? null
+    );
+  }
+
   function montarPayloadTituloPago(m: MatchConciliacao, cli: ClienteMatchInfo) {
     const venc = m.extrato.vencimentoOriginal; // DD/MM/AAAA
     const nominal =
@@ -203,7 +212,18 @@ export function ConciliacaoEfiDialog({
     setLancando(m.extrato.id);
     try {
       const { base, payload } = montarPayloadTituloPago(m, cli);
-      await saveTitulo.mutateAsync({ values: payload as any });
+      const existente = tituloAbertoExistente(cli.id, base.mes_ano);
+      if (existente) {
+        const valores = calcularValoresBaixaTitulo({
+          titulo: existente,
+          valorPago: m.extrato.valor,
+          dataPagamentoIso: m.extrato.dataIso,
+          config: configFinanceira,
+        });
+        await patchMany.mutateAsync({ ids: [existente.id], values: valores });
+      } else {
+        await saveTitulo.mutateAsync({ values: payload as any });
+      }
       if (m.salvarVinculo && m.extrato.nomePagador) {
         const existeAlias = aliasesBancarios.some(
           (a) =>
@@ -413,7 +433,24 @@ export function ConciliacaoEfiDialog({
         ...montarPayloadTituloPago(match, cli),
       }));
 
-      await insertMany.mutateAsync(criados.map((c) => c.payload as any));
+      const paraInserir: typeof criados = [];
+      for (const c of criados) {
+        const existente = tituloAbertoExistente(c.cli.id, c.base.mes_ano);
+        if (existente) {
+          const valores = calcularValoresBaixaTitulo({
+            titulo: existente,
+            valorPago: c.match.extrato.valor,
+            dataPagamentoIso: c.match.extrato.dataIso,
+            config: configFinanceira,
+          });
+          await patchMany.mutateAsync({ ids: [existente.id], values: valores });
+        } else {
+          paraInserir.push(c);
+        }
+      }
+      if (paraInserir.length > 0) {
+        await insertMany.mutateAsync(paraInserir.map((c) => c.payload as any));
+      }
 
       const aliasesExistentes = new Set(
         aliasesBancarios.map((a) => normalizarNomeParaComparacao(a.nome_extrato)),
