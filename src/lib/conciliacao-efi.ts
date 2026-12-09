@@ -639,6 +639,7 @@ export function conciliarItensExtrato({
     return achado;
   }
 
+  const titulosDisponiveisTodos = titulosDisponiveis;
   return itens.map((item): MatchConciliacao => {
     const base = conciliarItem(item);
     return { ...base, tituloJaPago: base.titulo ? null : acharJaPago(item) };
@@ -647,6 +648,10 @@ export function conciliarItensExtrato({
   function conciliarItem(item: ItemExtratoProcessado): Omit<MatchConciliacao, "tituloJaPago"> {
     const nomeNorm = normalizarNomeParaComparacao(item.nomePagador);
     const valorRef = item.valorOriginal ?? item.valor;
+    // Um boleto só pode dar baixa no título do próprio mês de referência.
+    const titulosDisponiveis = item.mesVencimento
+      ? titulosDisponiveisTodos.filter((t) => t.mes_ano === item.mesVencimento)
+      : titulosDisponiveisTodos;
 
     // 0. Passo: busca pelo CPF/CNPJ do pagador (relatório oficial da Efí)
     if (item.documento) {
