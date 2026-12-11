@@ -138,7 +138,22 @@ export function AssinaturasDialog({
   const [excluindo, setExcluindo] = useState(false);
 
   // Aplica o filtro de exibição sobre as linhas já computadas.
+  const [busca, setBusca] = useState("");
+  const nomesPorCliente = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of clientes) m.set(c.id, `${c.razao_social} ${c.nome_fantasia ?? ""} ${c.cnpj ?? ""}`);
+    return m;
+  }, [clientes]);
   const linhasFiltradas = useMemo(() => {
+    const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const q = norm(busca.trim());
+    const base = linhasFiltradasPorTipo();
+    if (!q) return base;
+    return base.filter((l) =>
+      norm(`${l.cliente} ${l.clienteId ? nomesPorCliente.get(l.clienteId) ?? "" : ""}`).includes(q),
+    );
+  }, [linhas, filtroLinha, busca, nomesPorCliente]);
+  function linhasFiltradasPorTipo() {
     switch (filtroLinha) {
       case "COM_ASSINATURA":
         return linhas.filter((linha) => !linha.virtual);
@@ -147,7 +162,7 @@ export function AssinaturasDialog({
       default:
         return linhas;
     }
-  }, [linhas, filtroLinha]);
+  }
 
   const linhasSelecionadas = useMemo(
     () => linhasFiltradas.filter((l) => selecionados.has(l.chave)),
@@ -200,7 +215,7 @@ export function AssinaturasDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={`flex flex-col ${
-          fullscreen ? "w-[95vw] h-[92vh] max-h-none max-w-none p-4" : "max-w-7xl max-h-[90vh] p-0"
+          fullscreen ? "w-[95vw] h-[92vh] max-h-none max-w-none p-4 gap-2" : "max-w-7xl h-[90vh] p-0 gap-2"
         } overflow-hidden`}
       >
         <DialogHeader className="flex flex-col gap-2 px-3 py-2.5 sm:px-4 border-b border-border/60">
@@ -360,8 +375,18 @@ export function AssinaturasDialog({
         </DialogHeader>
 
         {/* Área da tabela: ocupa o espaço vertical disponível com rolagem interna nas linhas */}
-        <div className="flex-1 min-h-0 overflow-hidden">
-          <div className="scroll-slim h-full overflow-y-auto rounded-2xl border border-border">
+        <div className="px-3 sm:px-4">
+          <input
+            type="search"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar cliente por razão social, fantasia ou CNPJ..."
+            aria-label="Buscar cliente"
+            className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+          />
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 pb-3 sm:px-4">
+          <div className="rounded-2xl border border-border">
             <table className="w-full whitespace-nowrap text-left text-xs">
               <thead className="bg-muted text-[10px] font-bold uppercase text-muted-foreground sticky top-0 z-10">
                 <tr>
