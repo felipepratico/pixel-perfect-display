@@ -250,6 +250,52 @@ export function ConciliacaoEfiDialog({
     }
   }
 
+  const [cadastrando, setCadastrando] = useState<string | null>(null);
+
+  // Cadastra o cliente que não existe no sistema com os dados da Efí e lança o pagamento
+  async function cadastrarELancar(m: MatchConciliacao) {
+    setCadastrando(m.extrato.id);
+    try {
+      const raw = m.extrato.raw as { customer?: { name?: string | null; email?: string | null; phone_number?: string | null } | null };
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) throw new Error("Sessão expirada. Entre novamente.");
+      const venc = m.extrato.vencimentoOriginal;
+      const valorBase = m.extrato.valorOriginal ?? m.extrato.valor;
+      const { data, error } = await supabase
+        .from("clientes")
+        .insert({
+          user_id: auth.user.id,
+          razao_social: (m.extrato.nomePagador || "CLIENTE EFÍ").toUpperCase(),
+          cnpj: m.extrato.documento ?? "",
+          email: raw.customer?.email ?? "",
+          telefone: String(raw.customer?.phone_number ?? "").replace(/\D/g, ""),
+          valor_base: valorBase,
+          vencimento: venc ? Number(venc.slice(0, 2)) : 5,
+          status: "ATIVO",
+        } as any)
+        .select("*")
+        .single();
+      if (error) throw error;
+      const cli = data as unknown as ClienteMatchInfo;
+      const { base, payload } = montarPayloadTituloPago(m, cli);
+      await saveTitulo.mutateAsync({ values: payload as any });
+      setMatches((prev) =>
+        prev.map((x) =>
+          x.extrato.id === m.extrato.id
+            ? { ...x, tituloJaPago: { ...base, ...payload } as Titulo }
+            : x,
+        ),
+      );
+      queryClient.invalidateQueries({ queryKey: ["clientes"] });
+      toast.success(`Cliente cadastrado e pagamento lançado: ${cli.razao_social} (${base.mes_ano}).`);
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível cadastrar o cliente.");
+    } finally {
+      setCadastrando(null);
+    }
+  }
+
   const [matches, setMatches] = useState<MatchConciliacao[]>([]);
   const [activeTab, setActiveTab] = useState<"encontrados" | "ja-baixados" | "nao-encontrados">("encontrados");
   const [carregandoArquivo, setCarregandoArquivo] = useState(false);
@@ -1160,6 +1206,27 @@ export function ConciliacaoEfiDialog({
                                 >
                                   {lancando === m.extrato.id ? "Lançando..." : "Lançar como pago"}
                                 </Button>
+                              </div>
+                            )}
+
+                            {!cli && !m.tituloJaPago && (
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+                                <span className="text-xs text-amber-900">
+                                  Cliente não cadastrado no sistema. Cadastre com os dados da Efí (nome, CPF/CNPJ, e-mail, telefone) e lance o pagamento.
+                                </span>
+                                <Button
+                                  size="sm"
+                                  className="bg-amber-600 hover:bg-amber-700 text-white"
+                                  disabled={cadastrando === m.extrato.id || lancandoTodos}
+                                  onClick={() => cadastrarELancar(m)}
+                                >
+                                  {cadastrando === m.extrato.id ? "Cadastrando..." : "Cadastrar cliente e lançar como pago"}
+                                </Button>
+                              </div>
+                            )}
+                            {m.tituloJaPago && !cli && (
+                              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800">
+                                Cliente cadastrado e pagamento lançado como PAGO.
                               </div>
                             )}
 
