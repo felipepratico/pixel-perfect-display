@@ -233,7 +233,7 @@ async function processar(request: Request, url: URL): Promise<Response> {
       efi_charge_id: evento.chargeId,
       efi_subscription_id: evento.subscriptionId,
       status: evento.status,
-      payload: evento.payload as unknown as Json,
+      payload: (evento.payload as unknown as Json) ?? {},
       processado: false,
     });
 

@@ -2,7 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assinaturaEfiSchema, credenciaisEfiSchema } from "@/lib/efi";
-import type { AssinaturaEfiDados, EfiDiagnostico } from "@/lib/efi";
+import type { EfiDiagnostico } from "@/lib/efi";
+import { montarPayloadAssinatura } from "@/lib/efi-assinatura";
 
 async function idempotencyKey(parts: string[]): Promise<string> {
   const bytes = new TextEncoder().encode(parts.join("|"));
@@ -10,43 +11,6 @@ async function idempotencyKey(parts: string[]): Promise<string> {
   return `subscription:${Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")}`;
-}
-
-/** Monta o corpo enviado à Efí garantindo a serialização correta de PF e PJ. */
-function montarPayloadAssinatura(data: AssinaturaEfiDados) {
-  const address = {
-    street: data.endereco,
-    number: data.numeroEndereco,
-    neighborhood: data.bairro,
-    zipcode: data.cep,
-    city: data.cidade,
-    state: data.uf,
-  };
-  const customer =
-    data.tipoPessoa === "FISICA"
-      ? {
-          name: data.nome,
-          cpf: data.cpf,
-          email: data.email,
-          phone_number: data.telefone,
-          address,
-        }
-      : {
-          juridical_person: { corporate_name: data.razaoSocial, cnpj: data.cnpj },
-          email: data.email,
-          phone_number: data.telefone,
-          address,
-        };
-  return {
-    items: [{ name: data.itemName, value: Math.round(data.valor * 100), amount: 1 }],
-    payment: {
-      banking_billet: {
-        customer,
-        expire_at: data.vencimento,
-        message: data.mensagem,
-      },
-    },
-  };
 }
 
 /** Carrega as credenciais em uso (sistema → ambiente) já prontas para a API. */
@@ -104,7 +68,7 @@ export const emitirAssinaturaEfi = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     const { data: cliente, error: clienteError } = await supabase
       .from("clientes")
-      .select("id, status, deleted_at")
+      .select("id, razao_social, status, deleted_at")
       .eq("id", data.clienteId)
       .eq("user_id", userId)
       .maybeSingle();
@@ -124,7 +88,7 @@ export const emitirAssinaturaEfi = createServerFn({ method: "POST" })
     }
 
     const documento = data.tipoPessoa === "FISICA" ? data.cpf : data.cnpj;
-    const nomeCliente = data.tipoPessoa === "FISICA" ? data.nome : data.razaoSocial;
+    const nomeCliente = (data.tipoPessoa === "FISICA" ? data.nome : data.razaoSocial) || cliente.razao_social;
     const key = await idempotencyKey([
       userId,
       data.clienteId,
@@ -164,8 +128,8 @@ export const emitirAssinaturaEfi = createServerFn({ method: "POST" })
       item_name: data.itemName,
       customer:
         data.tipoPessoa === "FISICA"
-          ? { type: "individual", name: data.nome, cpf: data.cpf }
-          : { type: "juridical", corporate_name: data.razaoSocial, cnpj: data.cnpj },
+          ? { type: "individual", name: nomeCliente, cpf: data.cpf }
+          : { type: "juridical", corporate_name: nomeCliente, cnpj: data.cnpj },
       environment: credenciais.ambiente,
     };
     let registroId = existente?.id;
@@ -217,7 +181,7 @@ export const emitirAssinaturaEfi = createServerFn({ method: "POST" })
       throw new Error(mensagem);
     }
 
-    const payload = montarPayloadAssinatura(data);
+    const payload = montarPayloadAssinatura(data, cliente.razao_social);
     let resultado: Awaited<ReturnType<typeof api.criarAssinaturaEfi>>;
     try {
       resultado = await api.criarAssinaturaEfi(credenciais, token, data.planId, payload);

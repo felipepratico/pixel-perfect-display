@@ -8,13 +8,13 @@ export const assinaturaEfiSchema = z
     itemName: z.string().trim().min(3, "Informe o nome do serviço.").max(255),
     valor: z.coerce.number().positive("O valor deve ser maior que zero.").max(999999.99),
     vencimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data de vencimento."),
-    mensagem: z.string().trim().min(3, "Informe uma instrução para o boleto.").max(255),
-    nome: z.string().trim().max(255),
+    mensagem: z.string().trim().max(255).default(""),
+    nome: z.string().trim().max(255).default(""),
     cpf: z
       .string()
       .transform((value) => value.replace(/\D/g, ""))
       .pipe(z.string().max(11)),
-    razaoSocial: z.string().trim().max(255),
+    razaoSocial: z.string().trim().max(255).default(""),
     cnpj: z
       .string()
       .transform((value) => value.replace(/\D/g, ""))
@@ -24,34 +24,28 @@ export const assinaturaEfiSchema = z
       .string()
       .transform((value) => value.replace(/\D/g, ""))
       .pipe(z.string().min(10, "Informe um telefone válido.").max(15)),
-    endereco: z.string().trim().min(2, "Informe o endereço.").max(255),
-    numeroEndereco: z.string().trim().min(1, "Informe o número do endereço.").max(30),
-    bairro: z.string().trim().min(2, "Informe o bairro.").max(120),
+    endereco: z.string().trim().max(255).default(""),
+    numeroEndereco: z.string().trim().max(30).default(""),
+    bairro: z.string().trim().max(120).default(""),
     cep: z
       .string()
       .transform((value) => value.replace(/\D/g, ""))
-      .pipe(z.string().length(8, "O CEP deve ter 8 dígitos.")),
-    cidade: z.string().trim().min(2, "Informe a cidade.").max(120),
+      .pipe(z.string().regex(/^(?:\d{8})?$/, "O CEP deve ter 8 dígitos."))
+      .default(""),
+    cidade: z.string().trim().max(120).default(""),
     uf: z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z]{2}$/, "Informe a UF com 2 letras."),
+      .regex(/^(?:[A-Z]{2})?$/, "Informe a UF com 2 letras.")
+      .default(""),
   })
   .superRefine((data, context) => {
     if (data.tipoPessoa === "FISICA") {
-      if (data.nome.length < 2)
-        context.addIssue({ code: "custom", path: ["nome"], message: "Informe o nome completo." });
       if (data.cpf.length !== 11)
         context.addIssue({ code: "custom", path: ["cpf"], message: "O CPF deve ter 11 dígitos." });
       return;
     }
-    if (data.razaoSocial.length < 2)
-      context.addIssue({
-        code: "custom",
-        path: ["razaoSocial"],
-        message: "Informe a razão social.",
-      });
     if (data.cnpj.length !== 14)
       context.addIssue({ code: "custom", path: ["cnpj"], message: "O CNPJ deve ter 14 dígitos." });
   });

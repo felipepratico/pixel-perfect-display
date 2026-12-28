@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   UserRound,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { cloneElement, isValidElement, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -280,7 +280,7 @@ function CobrancasEfi() {
           : `Assinatura e primeiro boleto emitidos em ${result.ambiente === "PRODUCAO" ? "produção" : "homologação"}.`,
       );
       await queryClient.invalidateQueries({ queryKey: COBRANCAS_EFI_KEY });
-      setBusca(razaoSocial);
+      setBusca((tipoPessoa === "FISICA" ? nome : razaoSocial) || cliente?.razao_social || "");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível emitir a assinatura.");
     } finally {
@@ -376,7 +376,7 @@ function CobrancasEfi() {
             <div>
               <h2 className="font-bold">Gerar assinatura e boleto</h2>
               <p className="text-xs text-muted-foreground">
-                Emita para pessoa física ou jurídica e confira os dados antes de continuar.
+                Informe CPF ou CNPJ, e-mail, telefone e vencimento. Os demais dados do cliente são opcionais.
               </p>
             </div>
             <div className="space-y-2">
@@ -422,7 +422,7 @@ function CobrancasEfi() {
               </Select>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="ID do plano Efí">
+              <Field label="ID do plano Efí" required>
                 <Input
                   inputMode="numeric"
                   value={planId}
@@ -430,7 +430,7 @@ function CobrancasEfi() {
                   placeholder="Ex: 54380"
                 />
               </Field>
-              <Field label="Valor mensal">
+              <Field label="Valor mensal" required>
                 <Input
                   type="number"
                   min="0.01"
@@ -451,7 +451,7 @@ function CobrancasEfi() {
             </Field>
             {tipoPessoa === "FISICA" ? (
               <>
-                <Field label="Nome completo">
+                <Field label="Nome completo" optional>
                   <Input
                     maxLength={255}
                     value={nome}
@@ -459,7 +459,7 @@ function CobrancasEfi() {
                     placeholder="Nome da pessoa"
                   />
                 </Field>
-                <Field label="CPF">
+                <Field label="CPF" required>
                   <Input
                     inputMode="numeric"
                     maxLength={14}
@@ -472,7 +472,7 @@ function CobrancasEfi() {
             ) : (
               <>
                 <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
-                  <Field label="CNPJ">
+                  <Field label="CNPJ" required>
                     <Input
                       inputMode="numeric"
                       maxLength={18}
@@ -508,7 +508,7 @@ function CobrancasEfi() {
                     </Button>
                   </div>
                 </div>
-                <Field label="Razão social">
+                <Field label="Razão social" optional>
                   <Input
                     maxLength={255}
                     value={razaoSocial}
@@ -518,7 +518,7 @@ function CobrancasEfi() {
               </>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="E-mail">
+              <Field label="E-mail" required>
                 <Input
                   type="email"
                   maxLength={255}
@@ -526,7 +526,7 @@ function CobrancasEfi() {
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </Field>
-              <Field label="Telefone / WhatsApp">
+              <Field label="Telefone / WhatsApp" required>
                 <Input
                   maxLength={20}
                   value={telefone}
@@ -535,14 +535,14 @@ function CobrancasEfi() {
               </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
-              <Field label="Endereço">
+              <Field label="Endereço" optional>
                 <Input
                   maxLength={255}
                   value={endereco}
                   onChange={(e) => setEndereco(e.target.value)}
                 />
               </Field>
-              <Field label="Número">
+              <Field label="Número" optional>
                 <Input
                   maxLength={30}
                   value={numeroEndereco}
@@ -551,16 +551,16 @@ function CobrancasEfi() {
               </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Bairro">
+              <Field label="Bairro" optional>
                 <Input maxLength={120} value={bairro} onChange={(e) => setBairro(e.target.value)} />
               </Field>
-              <Field label="CEP">
+              <Field label="CEP" optional>
                 <Input maxLength={10} value={cep} onChange={(e) => setCep(e.target.value)} />
               </Field>
-              <Field label="Cidade">
+              <Field label="Cidade" optional>
                 <Input maxLength={120} value={cidade} onChange={(e) => setCidade(e.target.value)} />
               </Field>
-              <Field label="UF">
+              <Field label="UF" optional>
                 <Input
                   maxLength={2}
                   value={uf}
@@ -568,20 +568,24 @@ function CobrancasEfi() {
                 />
               </Field>
             </div>
-            <Field label="Vencimento do primeiro boleto">
+            <Field label="Vencimento do primeiro boleto / dia da assinatura" required>
               <Input
                 type="date"
                 value={vencimento}
                 onChange={(e) => setVencimento(e.target.value)}
               />
             </Field>
-            <Field label="Instruções no boleto">
+            <Field label="Instruções no boleto" optional>
               <Textarea
                 maxLength={255}
                 value={mensagem}
                 onChange={(e) => setMensagem(e.target.value)}
               />
             </Field>
+            <p className="text-xs text-muted-foreground">
+              Nome ou razão social em branco usa o cadastro do cliente. O endereço só é enviado
+              quando completo. O primeiro vencimento define o dia da assinatura, sujeito aos ajustes da Efí.
+            </p>
             <div className="flex items-start gap-2 rounded-md border border-brand-border bg-brand-soft p-3 text-xs text-brand">
               <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
               <span>
@@ -705,11 +709,21 @@ function CobrancasEfi() {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children, required = false, optional = false }: {
+  label: string;
+  children: React.ReactNode;
+  required?: boolean;
+  optional?: boolean;
+}) {
+  const id = useId();
   return (
     <div className="space-y-2">
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={id}>
+        {label}{required ? " *" : optional ? " (opcional)" : ""}
+      </Label>
+      {isValidElement<{ id?: string; required?: boolean }>(children)
+        ? cloneElement(children, { id, required })
+        : children}
     </div>
   );
 }
