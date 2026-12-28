@@ -22,6 +22,8 @@ import {
 import { exportTitulos } from "@/lib/excel";
 import { computeRow, formatCurrency, isActiveSubscription, type Titulo } from "@/lib/fincontrol";
 
+import type { ConfiguracoesFinanceiras } from "@/lib/configuracoes-financeiras";
+
 export function RelatorioDialog({
   open,
   titulos,
@@ -29,6 +31,7 @@ export function RelatorioDialog({
   onOpenChange,
   onImprimir,
   valoresVisiveis,
+  config = null,
 }: {
   open: boolean;
   titulos: Titulo[];
@@ -36,6 +39,7 @@ export function RelatorioDialog({
   onOpenChange: (open: boolean) => void;
   onImprimir: (titulos: Titulo[], subtitulo: string) => void;
   valoresVisiveis: boolean;
+  config?: ConfiguracoesFinanceiras | null;
 }) {
   const clientes = useMemo(
     () => [...new Set(titulos.map((t) => t.cliente).filter(Boolean))].sort(),
@@ -69,7 +73,7 @@ export function RelatorioDialog({
     let aberto = 0;
     let pago = 0;
     for (const item of lancamentos) {
-      const calc = computeRow(item);
+      const calc = computeRow(item, config);
       faturado += calc.mensalSite;
       lucro += calc.lucroFelipe;
       if (item.situacao === "PAGO") pago += calc.mensalSite;
@@ -86,7 +90,7 @@ export function RelatorioDialog({
       telefone: base?.telefone || "—",
       vencimento: base?.vencimento ?? "—",
     };
-  }, [lancamentos]);
+  }, [lancamentos, config]);
   const moeda = (valor: number) =>
     valoresVisiveis ? formatCurrency(valor) : "R$ ••••••";
 
@@ -169,7 +173,7 @@ export function RelatorioDialog({
                 </thead>
                 <tbody className="divide-y">
                   {lancamentos.map((item) => {
-                    const calc = computeRow(item);
+                    const calc = computeRow(item, config);
                     return (
                       <tr key={item.id}>
                         <td className="px-2 py-1.5">{item.mes_ano || "—"}</td>
@@ -201,7 +205,7 @@ export function RelatorioDialog({
             type="button"
             variant="outline"
             disabled={!lancamentos.length || !valoresVisiveis}
-            onClick={() => exportTitulos(lancamentos)}
+            onClick={() => exportTitulos(lancamentos, config)}
           >
             <Download className="size-4" />
             Salvar em Excel

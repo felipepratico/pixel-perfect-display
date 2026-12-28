@@ -82,47 +82,13 @@ export function TitulosTable({
   const mensagemPorId = new Map((clientes ?? []).map((c) => [c.id, c.mensagem_sistema ?? "Normal"]));
   const contatoPorId = new Map((clientes ?? []).map((c) => [c.id, c.nome_contato ?? null]));
 
-  /** Retorna o valor total com juros e multa para exibição.
-   * Se já houver valor_total salvo (reajuste aplicado), usa ele.
-   * Senão, se o título está vencido em aberto e temos config, calcula dinamicamente.
-   */
   function obterValorTotal(titulo: Titulo): number {
-    const calc = computeRow(titulo);
-
-    // Para lançamentos PAGOS, usa o valor efetivamente pago (armazenado),
-    // evitando recálculo que não reproduz o boleto quitado.
-    if (titulo.situacao === "PAGO" && titulo.valor_total != null) {
-      return calc.valorTotal;
-    }
-
-    const diasAtraso = getDiasAtrasoEncargos(titulo);
-
-    // Recalcula sempre que há configuração disponível, usando os dias de atraso
-    // atuais, evitando valores congelados após edição do valor base.
-    if (config) {
-      const encargos = calcularEncargosTitulo({
-        valorNominal: calc.mensalSite,
-        diasAtraso,
-        config,
-      });
-      return encargos.valorTotal;
-    }
-
-    if (titulo.valor_total != null) return calc.valorTotal;
-    if (titulo.situacao !== "PAGO" && isTituloVencido(titulo) && config) {
-      const encargos = calcularEncargosTitulo({
-        valorNominal: parseNumber(titulo.mensal_site),
-        diasAtraso: getDiasAtrasoEncargos(titulo),
-        config,
-      });
-      return encargos.valorTotal;
-    }
-    return calc.valorTotal;
+    return computeRow(titulo, config).valorTotal;
   }
 
-  /** Encargos (multa + juros) do título: diferença entre o total com encargos e o valor base. */
   function multaJuros(titulo: Titulo): number {
-    return Math.max(0, obterValorTotal(titulo) - computeRow(titulo).mensalSite);
+    const calc = computeRow(titulo, config);
+    return Math.max(0, Math.round((calc.valorTotal - calc.mensalSite) * 100) / 100);
   }
 
   type MensagemSistema = "Normal" | "Bloqueado" | "Atualização" | "Cobrança";
@@ -188,23 +154,11 @@ export function TitulosTable({
     );
   }
 
-  const totalMensalSite = titulos.reduce((acc, t) => acc + computeRow(t).mensalSite, 0);
-  const totalLucroFrancisco = titulos.reduce((acc, t) => acc + computeRow(t).lucroFrancisco, 0);
-  const totalLucroFelipe = titulos.reduce(
-    (acc, t) =>
-      acc +
-      (obterValorTotal(t) -
-        (t.valor_repasse_francisco != null
-          ? Number(t.valor_repasse_francisco) || 0
-          : computeRow(t).lucroFrancisco) -
-        computeRow(t).custoBoleto),
-    0,
-  );
-  const totalValorTotal = titulos.reduce((acc, t) => acc + obterValorTotal(t), 0);
-  const totalMultaJuros = titulos.reduce(
-    (acc, t) => acc + Math.max(0, obterValorTotal(t) - computeRow(t).mensalSite),
-    0,
-  );
+  const totalMensalSite = totais.mensalSite;
+  const totalLucroFrancisco = totais.lucroFrancisco;
+  const totalLucroFelipe = totais.lucroFelipe;
+  const totalValorTotal = totais.valorTotal;
+  const totalMultaJuros = titulos.reduce((acc, t) => acc + multaJuros(t), 0);
 
   return (
     <div className="card-panel overflow-hidden bg-white border border-border">
@@ -236,7 +190,7 @@ export function TitulosTable({
           </thead>
           <tbody className="divide-y divide-border/40">
             {titulos.map((titulo) => {
-              const calc = computeRow(titulo);
+              const calc = computeRow(titulo, config);
               const ativa = isActiveSubscription(titulo);
               const vencido = isTituloVencido(titulo);
               const diasAtraso = vencido ? getDiasVencido(titulo) : 0;
@@ -439,13 +393,7 @@ export function TitulosTable({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="cursor-default">
-                          {moeda(
-                            obterValorTotal(titulo) -
-                              (titulo.valor_repasse_francisco != null
-                                ? Number(titulo.valor_repasse_francisco) || 0
-                                : calc.lucroFrancisco) -
-                              calc.custoBoleto,
-                          )}
+                          {moeda(calc.lucroFelipe)}
                         </span>
                       </TooltipTrigger>
                       <TooltipContent side="top">

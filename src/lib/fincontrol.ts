@@ -1,3 +1,5 @@
+import { calcularEncargosTitulo, type ConfiguracoesFinanceiras } from "./configuracoes-financeiras";
+
 export type Situacao = "ABERTO" | "PAGO";
 export type TipoCobranca = "RECORRENTE" | "AVULSO" | "Boleto Efí Bank";
 export type StatusAssinatura = "ATIVO" | "CANCELADO";
@@ -76,7 +78,11 @@ export type RowValues = {
   valorTotal: number;
 };
 
-/** Core spreadsheet math, identical to the original workbook. */
+export function roundCurrency(value: number): number {
+  return Math.round(value * 100 + 1e-8) / 100;
+}
+
+/** Effective display values: paid receipts stay fixed; open titles use recurring terms. */
 export function computeRow(item: {
   mensal_site: number | string;
   mensal_real?: number | string;
@@ -85,21 +91,42 @@ export function computeRow(item: {
   valor_juros?: number | string | null;
   valor_multa?: number | string | null;
   valor_total?: number | string | null;
-}): RowValues {
+  situacao?: string;
+  valor_repasse_francisco?: number | string | null;
+  percentual_francisco_aplicado?: number | string | null;
+  vencimento?: number;
+  mes_ano?: string;
+  pago_em?: string | null;
+  dias_atraso?: number | null;
+}, config: ConfiguracoesFinanceiras | null = null): RowValues {
   const mensalSite = parseNumber(item.mensal_site);
   const mensalReal = parseNumber(item.mensal_real);
   const custoBoleto = parseNumber(item.custo_boleto);
-  const franciscoPct = parseNumber(item.francisco_pct);
+  const pago = item.situacao === "PAGO";
+  const franciscoPct = parseNumber(pago && item.percentual_francisco_aplicado != null
+    ? item.percentual_francisco_aplicado : item.francisco_pct);
   const valorJuros = parseNumber(item.valor_juros);
   const valorMulta = parseNumber(item.valor_multa);
-  const lucroFrancisco = mensalSite * (franciscoPct / 100);
-  const custoBltFra = custoBoleto + lucroFrancisco;
+  const lucroFrancisco = roundCurrency(pago && item.valor_repasse_francisco != null
+    ? parseNumber(item.valor_repasse_francisco) : mensalSite * (franciscoPct / 100));
+  const custoBltFra = roundCurrency(custoBoleto + lucroFrancisco);
   // Usa o valor_total já calculado (reajuste) quando disponível; caso contrário,
   // compõe a partir do nominal + encargos armazenados.
-  const valorTotal =
+  let valorTotal = roundCurrency(
     item.valor_total == null
       ? mensalSite + valorJuros + valorMulta
-      : parseNumber(item.valor_total);
+      : parseNumber(item.valor_total));
+  if (config && !(pago && item.valor_total != null)) {
+    const diasAtraso = getDiasAtrasoEncargos({
+      situacao: pago ? "PAGO" : "ABERTO",
+      vencimento: item.vencimento ?? 5,
+      mes_ano: item.mes_ano ?? "",
+      pago_em: item.pago_em ?? null,
+      // Old settlement delays must not freeze an open installment.
+      dias_atraso: pago ? item.dias_atraso ?? null : null,
+    });
+    valorTotal = calcularEncargosTitulo({ valorNominal: mensalSite, diasAtraso, config }).valorTotal;
+  }
   return {
     mensalSite,
     mensalReal,
@@ -108,7 +135,7 @@ export function computeRow(item: {
     lucroFrancisco,
     custoBltFra,
     // Juros e multa recebidos ficam 100% com o Felipe; Francisco e boleto não mudam.
-    lucroFelipe: valorTotal - custoBltFra,
+    lucroFelipe: roundCurrency(valorTotal - custoBltFra),
     valorTotal,
   };
 }

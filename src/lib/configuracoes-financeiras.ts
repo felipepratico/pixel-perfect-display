@@ -118,14 +118,19 @@ export function calcularEncargosTitulo({
   const juros = temEncargos
     ? valorNominal * (config.juros_diario_percentual / 100) * diasAtraso
     : 0;
-  const valorTotal = valorNominal + multa + juros;
-  const repasseFrancisco = (valorNominal * config.percentual_repasse_francisco) / 100;
-  const lucroLiquidoFelipe = valorTotal - repasseFrancisco - config.custo_boleto_padrao;
+  const moeda = (valor: number) => Math.round(valor * 100 + 1e-8) / 100;
+  // Round the combined charges before adding them to the nominal value.
+  const encargos = moeda(multa + juros);
+  const multaArredondada = moeda(multa);
+  const jurosArredondados = moeda(encargos - multaArredondada);
+  const valorTotal = moeda(valorNominal + encargos);
+  const repasseFrancisco = moeda((valorNominal * config.percentual_repasse_francisco) / 100);
+  const lucroLiquidoFelipe = moeda(valorTotal - repasseFrancisco - config.custo_boleto_padrao);
 
   return {
     valorNominal,
-    valorMulta: multa,
-    valorJuros: juros,
+    valorMulta: multaArredondada,
+    valorJuros: jurosArredondados,
     valorTotal,
     percentualFranciscoAplicado: config.percentual_repasse_francisco,
     valorRepasseFrancisco: repasseFrancisco,

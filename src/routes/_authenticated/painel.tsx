@@ -282,7 +282,7 @@ function Painel() {
         case "vencimentoAsc":
           return a.vencimento - b.vencimento;
         case "lucroFelipeDesc":
-          return computeRow(b).lucroFelipe - computeRow(a).lucroFelipe;
+          return computeRow(b, config).lucroFelipe - computeRow(a, config).lucroFelipe;
         case "mensalSiteDesc":
           return b.mensal_site - a.mensal_site;
         default:
@@ -301,7 +301,7 @@ function Painel() {
       // Aguarda o carregamento antes de exportar, senão o arquivo sairia vazio.
       if (isLoading) return;
       if (clientesVisiveis.length) {
-        exportTitulos(clientesVisiveis);
+        exportTitulos(clientesVisiveis, config);
       } else {
         toast.info("Nada para exportar com os filtros atuais.");
       }
@@ -682,7 +682,7 @@ function Painel() {
               size="sm"
               variant="outline"
               disabled={!valoresVisiveis || clientesVisiveis.length === 0}
-              onClick={() => exportTitulos(clientesVisiveis)}
+              onClick={() => exportTitulos(clientesVisiveis, config)}
               className="gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-50 hover:text-slate-900"
             >
               <Download className="size-3.5" />
@@ -965,7 +965,7 @@ function Painel() {
                     className="h-7 text-xs"
                     disabled={!valoresVisiveis}
                     onClick={() =>
-                      exportTitulos(clientesVisiveis.filter((t) => selecionados.has(t.id)))
+                      exportTitulos(clientesVisiveis.filter((t) => selecionados.has(t.id)), config)
                     }
                   >
                     <Download className="size-3.5" />
@@ -1174,6 +1174,7 @@ function Painel() {
         }}
       />
       <RelatorioDialog
+        config={config}
         open={relOpen}
         titulos={clientesVisiveis}
         clienteInicial={relCliente}

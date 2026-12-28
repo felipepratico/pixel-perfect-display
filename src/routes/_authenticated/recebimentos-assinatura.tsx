@@ -76,27 +76,15 @@ function formatBRDate(d: Date | null): string {
 }
 
 function valorRecebido(t: Titulo, config: ConfiguracoesFinanceiras | null = null): number {
-  if (t.valor_total != null) return Number(t.valor_total) || 0;
-  const nominal = valorNominal(t);
-  const dias = diasAtraso(t);
-  if (config) {
-    const enc = calcularEncargosTitulo({ valorNominal: nominal, diasAtraso: dias, config });
-    return enc.valorTotal;
-  }
-  return computeRow(t).valorTotal;
+  return computeRow(t, config).valorTotal;
 }
 
 function repasseFrancisco(t: Titulo): number {
-  if (t.valor_repasse_francisco != null) return Number(t.valor_repasse_francisco) || 0;
   return computeRow(t).lucroFrancisco;
 }
 
 function lucroFelipe(t: Titulo, config: ConfiguracoesFinanceiras | null = null): number {
-  if (t.lucro_liquido_felipe != null && t.valor_total != null) return Number(t.lucro_liquido_felipe) || 0;
-  const total = valorRecebido(t, config);
-  const repasse = repasseFrancisco(t);
-  const custo = Number(t.custo_boleto) || 0;
-  return total - repasse - custo;
+  return computeRow(t, config).lucroFelipe;
 }
 
 function valorNominal(t: Titulo): number {

@@ -130,9 +130,9 @@ export function rowsToTitulos(rows: SheetRow[], mapping: Mapping, mesAno: string
     .filter((item): item is TituloInput => item !== null);
 }
 
-export function exportTitulos(titulos: Titulo[]) {
+export function exportTitulos(titulos: Titulo[], config: import("./configuracoes-financeiras").ConfiguracoesFinanceiras | null = null) {
   const rows = titulos.map((titulo) => {
-    const calc = computeRow(titulo);
+    const calc = computeRow(titulo, config);
     return {
       CLIENTE: titulo.cliente,
       CNPJ: titulo.cnpj,

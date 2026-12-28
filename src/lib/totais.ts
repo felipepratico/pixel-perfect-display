@@ -58,43 +58,15 @@ export function calcularTotais(
   };
 
   for (const titulo of titulos) {
-    const calc = computeRow(titulo);
-
-    let valorTotal = calc.valorTotal;
-    let lucroFelipe = calc.lucroFelipe;
-    let repasse = calc.lucroFrancisco;
-
-    const pagoComValorArmazenado =
-      String(titulo.situacao ?? "").toUpperCase() === "PAGO" &&
-      titulo.valor_total != null;
-
-    if (config && !pagoComValorArmazenado) {
-      const dias = getDiasAtrasoEncargos(titulo);
-      const enc = calcularEncargosTitulo({
-        valorNominal: calc.mensalSite,
-        diasAtraso: dias,
-        config,
-      });
-      valorTotal = enc.valorTotal;
-      repasse = titulo.valor_repasse_francisco != null
-        ? Number(titulo.valor_repasse_francisco) || 0
-        : enc.valorRepasseFrancisco;
-      lucroFelipe = valorTotal - repasse - calc.custoBoleto;
-    } else if (pagoComValorArmazenado) {
-      // Lançamento pago: usa o valor efetivamente pago (armazenado).
-      repasse = titulo.valor_repasse_francisco != null
-        ? Number(titulo.valor_repasse_francisco) || 0
-        : calc.lucroFrancisco;
-      lucroFelipe = valorTotal - repasse - calc.custoBoleto;
-    }
+    const calc = computeRow(titulo, config);
 
     totais.mensalSite += calc.mensalSite;
     totais.mensalReal += calc.mensalReal;
     totais.custoBoleto += calc.custoBoleto;
     totais.lucroFrancisco += calc.lucroFrancisco;
     totais.custoBltFra += calc.custoBltFra;
-    totais.lucroFelipe += lucroFelipe;
-    totais.valorTotal += valorTotal;
+    totais.lucroFelipe += calc.lucroFelipe;
+    totais.valorTotal += calc.valorTotal;
     if (titulo.situacao === "PAGO") {
       totais.pagos += 1;
     } else {

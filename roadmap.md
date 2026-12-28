@@ -1,4 +1,7 @@
 # Roadmap
+- [x] Unify effective repasse, profit and rounded charges across financial displays; test open and paid titles
+- [x] Correct four open-title repasse values and clear stale C R ESTILO payment data, preserving explicit zero fees
+- [x] Verify the corrected panel and filtered totals in the browser
 - [x] Hide customers until a filter is applied and keep financial values hidden by default
 - [x] Change every paid title to open
 - [x] Create customer, audit, support, and Efí billing schema with automatic conversion
