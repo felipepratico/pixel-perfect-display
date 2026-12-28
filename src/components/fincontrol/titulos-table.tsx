@@ -430,7 +430,7 @@ export function TitulosTable({
                     </p>
                   </td>
                   <td className="px-4 py-3.5 text-right font-semibold text-slate-900 tabular-nums">
-                    {moeda(calc.mensalReal)}
+                    {moeda(calc.mensalSite)}
                   </td>
                   <td className="px-4 py-3.5 text-right text-slate-500 font-medium tabular-nums">
                     {moeda(calc.lucroFrancisco)}
