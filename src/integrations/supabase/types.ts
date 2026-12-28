@@ -29,6 +29,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           aberto_em?: string
           assunto: string
@@ -79,6 +80,7 @@ export type Database = {
           tabela: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           acao: string
           created_at?: string
@@ -111,6 +113,7 @@ export type Database = {
           nome_extrato: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cliente_id?: string | null
           created_at?: string | null
@@ -144,6 +147,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cliente_id: string
           cnpj: string
@@ -179,6 +183,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cliente_id: string
           cnpj: string
@@ -214,6 +219,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cliente_id: string
           cnpj: string
@@ -282,6 +288,7 @@ export type Database = {
           vencimento: number
           versao_instalada: string
         }
+        ComputedFields: never
         Insert: {
           bairro?: string
           cep?: string
@@ -386,7 +393,7 @@ export type Database = {
           linha_digitavel: string
           link_pagamento: string
           pago_em: string | null
-          payload_referencia: Json
+          payload_referencia: NonNullable<Json>
           pix_copia_cola: string
           status: string
           titulo_id: string | null
@@ -396,6 +403,7 @@ export type Database = {
           valor: number
           vencimento: string
         }
+        ComputedFields: never
         Insert: {
           cliente_id: string
           created_at?: string
@@ -407,7 +415,7 @@ export type Database = {
           linha_digitavel?: string
           link_pagamento?: string
           pago_em?: string | null
-          payload_referencia?: Json
+          payload_referencia?: NonNullable<Json>
           pix_copia_cola?: string
           status?: string
           titulo_id?: string | null
@@ -428,7 +436,7 @@ export type Database = {
           linha_digitavel?: string
           link_pagamento?: string
           pago_em?: string | null
-          payload_referencia?: Json
+          payload_referencia?: NonNullable<Json>
           pix_copia_cola?: string
           status?: string
           titulo_id?: string | null
@@ -466,6 +474,7 @@ export type Database = {
           updated_by: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           custo_boleto_padrao?: number
           id?: string
@@ -498,6 +507,7 @@ export type Database = {
           user_id: string
           versao_atual: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           dias_alerta_backup?: number
@@ -528,6 +538,7 @@ export type Database = {
           user_id: string
           webhook_token_cifrado: string
         }
+        ComputedFields: never
         Insert: {
           ambiente?: string
           client_id?: string
@@ -557,11 +568,12 @@ export type Database = {
           erro: string
           evento: string
           id: string
-          payload: Json
+          payload: NonNullable<Json>
           processado: boolean
           status: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           chave: string
           created_at?: string
@@ -570,7 +582,7 @@ export type Database = {
           erro?: string
           evento?: string
           id?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           processado?: boolean
           status?: string
           user_id?: string | null
@@ -583,7 +595,7 @@ export type Database = {
           erro?: string
           evento?: string
           id?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           processado?: boolean
           status?: string
           user_id?: string | null
@@ -600,6 +612,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           deleted_at?: string | null
@@ -655,6 +668,7 @@ export type Database = {
           valor_total: number | null
           vencimento: number
         }
+        ComputedFields: never
         Insert: {
           cliente: string
           cliente_id?: string | null
